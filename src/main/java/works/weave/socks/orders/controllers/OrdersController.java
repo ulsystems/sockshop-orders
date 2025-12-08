@@ -14,11 +14,14 @@ import org.springframework.web.bind.annotation.*;
 import works.weave.socks.orders.config.OrdersConfigurationProperties;
 import works.weave.socks.orders.entities.*;
 import works.weave.socks.orders.repositories.CustomerOrderRepository;
+import works.weave.socks.orders.repositories.ReservationRepository;
 import works.weave.socks.orders.resources.NewOrderResource;
 import works.weave.socks.orders.services.AsyncGetService;
 import works.weave.socks.orders.values.CatalogueItem;
 import works.weave.socks.orders.values.PaymentRequest;
 import works.weave.socks.orders.values.PaymentResponse;
+
+import org.springframework.http.ResponseEntity;
 
 import java.io.IOException;
 import java.util.Calendar;
@@ -46,14 +49,16 @@ public class OrdersController {
     @Autowired
     private CustomerOrderRepository customerOrderRepository;
 
+    @Autowired
+    private ReservationRepository reservationRepository;
+
     @Value(value = "${http.timeout:5}")
     private long timeout;
 
-    @ResponseStatus(HttpStatus.CREATED)
     @RequestMapping(path = "/orders", consumes = MediaType.APPLICATION_JSON_VALUE, method = RequestMethod.POST)
     public
     @ResponseBody
-    CustomerOrder newOrder(@RequestBody NewOrderResource item) {
+    ResponseEntity<?> newOrder(@RequestBody NewOrderResource item) {
         try {
 
             if (item.address == null || item.customer == null || item.card == null || item.items == null) {
@@ -77,14 +82,40 @@ public class OrdersController {
             LOG.debug("End of calls.");
 
             List<Item> items = itemsFuture.get(timeout, TimeUnit.SECONDS);
-            validateStock(items);
+            
+            // 在庫チェック
+            boolean hasStock = checkStock(items);
+            
+            String customerId = parseId(customerFuture.get(timeout, TimeUnit.SECONDS).getId().getHref());
+            Customer customer = customerFuture.get(timeout, TimeUnit.SECONDS).getContent();
+            Address address = addressFuture.get(timeout, TimeUnit.SECONDS).getContent();
+            Card card = cardFuture.get(timeout, TimeUnit.SECONDS).getContent();
+            
+            if (!hasStock) {
+                // 在庫無し: 予約を作成
+                LOG.info("Stock not available, creating reservation for customer: " + customerId);
+                Reservation reservation = new Reservation(
+                        null,
+                        customerId,
+                        customer,
+                        address,
+                        card,
+                        items,
+                        Calendar.getInstance().getTime(),
+                        ReservationStatus.WAITING);
+                Reservation savedReservation = reservationRepository.save(reservation);
+                LOG.debug("Saved reservation: " + savedReservation);
+                return ResponseEntity.status(HttpStatus.ACCEPTED).body(savedReservation);
+            }
+            
+            // 在庫有り: 既存の注文処理
             float amount = calculateTotal(items);
 
             // Call payment service to make sure they've paid
             PaymentRequest paymentRequest = new PaymentRequest(
-                    addressFuture.get(timeout, TimeUnit.SECONDS).getContent(),
-                    cardFuture.get(timeout, TimeUnit.SECONDS).getContent(),
-                    customerFuture.get(timeout, TimeUnit.SECONDS).getContent(),
+                    address,
+                    card,
+                    customer,
                     amount);
             LOG.info("Sending payment request: " + paymentRequest);
             Future<PaymentResponse> paymentFuture = asyncGetService.postResource(
@@ -102,7 +133,6 @@ public class OrdersController {
             }
 
             // Ship
-            String customerId = parseId(customerFuture.get(timeout, TimeUnit.SECONDS).getId().getHref());
             Future<Shipment> shipmentFuture = asyncGetService.postResource(config.getShippingUri(), new Shipment
                     (customerId), new ParameterizedTypeReference<Shipment>() {
             });
@@ -110,9 +140,9 @@ public class OrdersController {
             CustomerOrder order = new CustomerOrder(
                     null,
                     customerId,
-                    customerFuture.get(timeout, TimeUnit.SECONDS).getContent(),
-                    addressFuture.get(timeout, TimeUnit.SECONDS).getContent(),
-                    cardFuture.get(timeout, TimeUnit.SECONDS).getContent(),
+                    customer,
+                    address,
+                    card,
                     items,
                     shipmentFuture.get(timeout, TimeUnit.SECONDS),
                     Calendar.getInstance().getTime(),
@@ -122,7 +152,7 @@ public class OrdersController {
             CustomerOrder savedOrder = customerOrderRepository.save(order);
             LOG.debug("Saved order: " + savedOrder);
 
-            return savedOrder;
+            return ResponseEntity.status(HttpStatus.CREATED).body(savedOrder);
         } catch (TimeoutException e) {
             throw new IllegalStateException("Unable to create order due to timeout from one of the services.", e);
         } catch (InterruptedException | IOException | ExecutionException e) {
@@ -164,7 +194,7 @@ public class OrdersController {
         return amount;
     }
 
-    private void validateStock(List<Item> items) throws InterruptedException, ExecutionException, TimeoutException, IOException {
+    private boolean checkStock(List<Item> items) throws InterruptedException, ExecutionException, TimeoutException, IOException {
         Map<String, Integer> itemQuantities = new HashMap<>();
         for (Item item : items) {
             String itemId = item.getItemId();
@@ -186,15 +216,18 @@ public class OrdersController {
             LOG.debug("Received catalogue item: " + catalogueItem);
 
             if (catalogueItem == null) {
-                throw new OutOfStockException("Item not found in catalogue: " + itemId);
+                LOG.info("Item not found in catalogue: " + itemId);
+                return false;
             }
 
             if (catalogueItem.getCount() < requestedQuantity) {
-                throw new OutOfStockException("Insufficient stock for item: " + itemId +
+                LOG.info("Insufficient stock for item: " + itemId +
                         ". Requested: " + requestedQuantity + ", Available: " + catalogueItem.getCount());
+                return false;
             }
         }
         LOG.debug("Stock validation passed for all items");
+        return true;
     }
 
     @ResponseStatus(value = HttpStatus.NOT_ACCEPTABLE)

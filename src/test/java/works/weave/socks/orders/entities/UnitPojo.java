@@ -3,6 +3,8 @@ package works.weave.socks.orders.entities;
 import com.openpojo.reflection.PojoClass;
 import com.openpojo.reflection.PojoClassFilter;
 import com.openpojo.reflection.filters.FilterClassName;
+import com.openpojo.reflection.filters.FilterEnum;
+import com.openpojo.reflection.filters.FilterChain;
 import com.openpojo.reflection.impl.PojoClassFactory;
 import com.openpojo.validation.Validator;
 import com.openpojo.validation.ValidatorBuilder;
@@ -16,12 +18,17 @@ import java.util.List;
 
 public class UnitPojo {
     // Configured for expectation, so we know when a class gets added or removed.
-    private static final int EXPECTED_CLASS_COUNT = 8;
+    // Updated from 8 to 9 after adding Reservation entity (ReservationStatus is enum, filtered out)
+    private static final int EXPECTED_CLASS_COUNT = 9;
 
     // The package to test
     private static final String POJO_PACKAGE = "works.weave.socks.orders.entities";
 
-    private final PojoClassFilter filter = new FilterClassName("^((?!Unit).)*$");
+    // Filter out Unit test classes and enum classes (ReservationStatus)
+    private final PojoClassFilter filter = new FilterChain(
+            new FilterClassName("^((?!Unit).)*$"),
+            new FilterEnum()
+    );
 
     @Test
     public void ensureExpectedPojoCount() {
