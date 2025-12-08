@@ -16,12 +16,15 @@ import works.weave.socks.orders.entities.*;
 import works.weave.socks.orders.repositories.CustomerOrderRepository;
 import works.weave.socks.orders.resources.NewOrderResource;
 import works.weave.socks.orders.services.AsyncGetService;
+import works.weave.socks.orders.values.CatalogueItem;
 import works.weave.socks.orders.values.PaymentRequest;
 import works.weave.socks.orders.values.PaymentResponse;
 
 import java.io.IOException;
 import java.util.Calendar;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -73,7 +76,9 @@ public class OrdersController {
             });
             LOG.debug("End of calls.");
 
-            float amount = calculateTotal(itemsFuture.get(timeout, TimeUnit.SECONDS));
+            List<Item> items = itemsFuture.get(timeout, TimeUnit.SECONDS);
+            validateStock(items);
+            float amount = calculateTotal(items);
 
             // Call payment service to make sure they've paid
             PaymentRequest paymentRequest = new PaymentRequest(
@@ -108,7 +113,7 @@ public class OrdersController {
                     customerFuture.get(timeout, TimeUnit.SECONDS).getContent(),
                     addressFuture.get(timeout, TimeUnit.SECONDS).getContent(),
                     cardFuture.get(timeout, TimeUnit.SECONDS).getContent(),
-                    itemsFuture.get(timeout, TimeUnit.SECONDS),
+                    items,
                     shipmentFuture.get(timeout, TimeUnit.SECONDS),
                     Calendar.getInstance().getTime(),
                     amount);
@@ -159,6 +164,39 @@ public class OrdersController {
         return amount;
     }
 
+    private void validateStock(List<Item> items) throws InterruptedException, ExecutionException, TimeoutException, IOException {
+        Map<String, Integer> itemQuantities = new HashMap<>();
+        for (Item item : items) {
+            String itemId = item.getItemId();
+            itemQuantities.put(itemId, itemQuantities.getOrDefault(itemId, 0) + item.getQuantity());
+        }
+
+        for (Map.Entry<String, Integer> entry : itemQuantities.entrySet()) {
+            String itemId = entry.getKey();
+            int requestedQuantity = entry.getValue();
+
+            LOG.debug("Checking stock for item: " + itemId + ", requested quantity: " + requestedQuantity);
+
+            Future<CatalogueItem> catalogueItemFuture = asyncGetService.getData(
+                    config.getCatalogueItemUri(itemId),
+                    new ParameterizedTypeReference<CatalogueItem>() {
+                    });
+
+            CatalogueItem catalogueItem = catalogueItemFuture.get(timeout, TimeUnit.SECONDS);
+            LOG.debug("Received catalogue item: " + catalogueItem);
+
+            if (catalogueItem == null) {
+                throw new OutOfStockException("Item not found in catalogue: " + itemId);
+            }
+
+            if (catalogueItem.getCount() < requestedQuantity) {
+                throw new OutOfStockException("Insufficient stock for item: " + itemId +
+                        ". Requested: " + requestedQuantity + ", Available: " + catalogueItem.getCount());
+            }
+        }
+        LOG.debug("Stock validation passed for all items");
+    }
+
     @ResponseStatus(value = HttpStatus.NOT_ACCEPTABLE)
     public class PaymentDeclinedException extends IllegalStateException {
         public PaymentDeclinedException(String s) {
@@ -169,6 +207,13 @@ public class OrdersController {
     @ResponseStatus(value = HttpStatus.NOT_ACCEPTABLE)
     public class InvalidOrderException extends IllegalStateException {
         public InvalidOrderException(String s) {
+            super(s);
+        }
+    }
+
+    @ResponseStatus(value = HttpStatus.CONFLICT)
+    public class OutOfStockException extends IllegalStateException {
+        public OutOfStockException(String s) {
             super(s);
         }
     }
