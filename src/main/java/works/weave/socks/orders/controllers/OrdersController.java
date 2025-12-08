@@ -18,8 +18,10 @@ import works.weave.socks.orders.resources.NewOrderResource;
 import works.weave.socks.orders.services.AsyncGetService;
 import works.weave.socks.orders.values.PaymentRequest;
 import works.weave.socks.orders.values.PaymentResponse;
+import works.weave.socks.orders.values.StockResponse;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -73,7 +75,38 @@ public class OrdersController {
             });
             LOG.debug("End of calls.");
 
-            float amount = calculateTotal(itemsFuture.get(timeout, TimeUnit.SECONDS));
+            List<Item> items = itemsFuture.get(timeout, TimeUnit.SECONDS);
+            float amount = calculateTotal(items);
+
+            // Check stock for each item and determine if this is a reservation
+            boolean isReservation = false;
+            List<Future<StockResponse>> stockFutures = new ArrayList<>();
+            for (Item orderItem : items) {
+                Future<StockResponse> stockFuture = asyncGetService.getResource(
+                        config.getCatalogueStockUri(orderItem.getItemId()),
+                        new ParameterizedTypeReference<StockResponse>() {
+                        });
+                stockFutures.add(stockFuture);
+            }
+
+            // Check stock responses
+            int itemIndex = 0;
+            for (Future<StockResponse> stockFuture : stockFutures) {
+                Item orderItem = items.get(itemIndex);
+                StockResponse stockResponse = stockFuture.get(timeout, TimeUnit.SECONDS);
+                LOG.info("Stock check for item " + orderItem.getItemId() + ": " + stockResponse);
+
+                if (!stockResponse.isInStock(orderItem.getQuantity())) {
+                    // Item is out of stock, check if pre-order is available
+                    if (stockResponse.isPreOrderAvailable()) {
+                        LOG.info("Item " + orderItem.getItemId() + " is out of stock but pre-order is available. Processing as reservation.");
+                        isReservation = true;
+                    } else {
+                        throw new OutOfStockException("Item " + orderItem.getItemId() + " is out of stock and pre-order is not available.");
+                    }
+                }
+                itemIndex++;
+            }
 
             // Call payment service to make sure they've paid
             PaymentRequest paymentRequest = new PaymentRequest(
@@ -108,11 +141,15 @@ public class OrdersController {
                     customerFuture.get(timeout, TimeUnit.SECONDS).getContent(),
                     addressFuture.get(timeout, TimeUnit.SECONDS).getContent(),
                     cardFuture.get(timeout, TimeUnit.SECONDS).getContent(),
-                    itemsFuture.get(timeout, TimeUnit.SECONDS),
+                    items,
                     shipmentFuture.get(timeout, TimeUnit.SECONDS),
                     Calendar.getInstance().getTime(),
-                    amount);
+                    amount,
+                    isReservation);
             LOG.debug("Received data: " + order.toString());
+            if (isReservation) {
+                LOG.info("Order processed as reservation (pre-order) for customer: " + customerId);
+            }
 
             CustomerOrder savedOrder = customerOrderRepository.save(order);
             LOG.debug("Saved order: " + savedOrder);
@@ -169,6 +206,13 @@ public class OrdersController {
     @ResponseStatus(value = HttpStatus.NOT_ACCEPTABLE)
     public class InvalidOrderException extends IllegalStateException {
         public InvalidOrderException(String s) {
+            super(s);
+        }
+    }
+
+    @ResponseStatus(value = HttpStatus.NOT_ACCEPTABLE)
+    public class OutOfStockException extends IllegalStateException {
+        public OutOfStockException(String s) {
             super(s);
         }
     }

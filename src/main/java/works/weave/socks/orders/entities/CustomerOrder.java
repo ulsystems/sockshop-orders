@@ -38,11 +38,18 @@ public class CustomerOrder {
 
     private float total;
 
+    private boolean reservation = false;
+
     public CustomerOrder() {
     }
 
     public CustomerOrder(String id, String customerId, Customer customer, Address address, Card card,
                          Collection<Item> items, Shipment shipment, Date date, float total) {
+        this(id, customerId, customer, address, card, items, shipment, date, total, false);
+    }
+
+    public CustomerOrder(String id, String customerId, Customer customer, Address address, Card card,
+                         Collection<Item> items, Shipment shipment, Date date, float total, boolean reservation) {
         this.id = id;
         this.customerId = customerId;
         this.customer = customer;
@@ -52,6 +59,7 @@ public class CustomerOrder {
         this.shipment = shipment;
         this.date = date;
         this.total = total;
+        this.reservation = reservation;
     }
 
     @Override
@@ -143,5 +151,13 @@ public class CustomerOrder {
 
     public void setTotal(float total) {
         this.total = total;
+    }
+
+    public boolean isReservation() {
+        return reservation;
+    }
+
+    public void setReservation(boolean reservation) {
+        this.reservation = reservation;
     }
 }

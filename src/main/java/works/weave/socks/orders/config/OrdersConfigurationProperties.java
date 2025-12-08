@@ -16,6 +16,10 @@ public class OrdersConfigurationProperties {
         return new ServiceUri(new Hostname("shipping"), new Domain(domain), "/shipping").toUri();
     }
 
+    public URI getCatalogueStockUri(String itemId) {
+        return new ServiceUri(new Hostname("catalogue"), new Domain(domain), "/catalogue/" + itemId + "/stock").toUri();
+    }
+
     public void setDomain(String domain) {
         this.domain = domain;
     }

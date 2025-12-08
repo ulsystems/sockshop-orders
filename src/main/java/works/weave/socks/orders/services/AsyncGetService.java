@@ -90,4 +90,14 @@ public class AsyncGetService {
         LOG.debug("Received: " + responseBody);
         return new AsyncResult<>(responseBody);
     }
+
+    @Async
+    public <T> Future<T> getResource(URI url, ParameterizedTypeReference<T> type) throws
+            InterruptedException, IOException {
+        RequestEntity<Void> request = RequestEntity.get(url).accept(MediaType.APPLICATION_JSON).build();
+        LOG.debug("Requesting: " + request.toString());
+        T body = restProxyTemplate.getRestTemplate().exchange(request, type).getBody();
+        LOG.debug("Received: " + body);
+        return new AsyncResult<>(body);
+    }
 }
