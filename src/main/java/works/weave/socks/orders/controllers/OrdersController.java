@@ -16,10 +16,13 @@ import works.weave.socks.orders.entities.*;
 import works.weave.socks.orders.repositories.CustomerOrderRepository;
 import works.weave.socks.orders.resources.NewOrderResource;
 import works.weave.socks.orders.services.AsyncGetService;
+import works.weave.socks.orders.values.InventoryRequest;
+import works.weave.socks.orders.values.InventoryResponse;
 import works.weave.socks.orders.values.PaymentRequest;
 import works.weave.socks.orders.values.PaymentResponse;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -73,7 +76,12 @@ public class OrdersController {
             });
             LOG.debug("End of calls.");
 
-            float amount = calculateTotal(itemsFuture.get(timeout, TimeUnit.SECONDS));
+            List<Item> items = itemsFuture.get(timeout, TimeUnit.SECONDS);
+            float amount = calculateTotal(items);
+
+            // Check inventory before payment
+            OrderType orderType = checkInventoryAndDetermineOrderType(items);
+            LOG.info("Order type determined: " + orderType);
 
             // Call payment service to make sure they've paid
             PaymentRequest paymentRequest = new PaymentRequest(
@@ -108,10 +116,11 @@ public class OrdersController {
                     customerFuture.get(timeout, TimeUnit.SECONDS).getContent(),
                     addressFuture.get(timeout, TimeUnit.SECONDS).getContent(),
                     cardFuture.get(timeout, TimeUnit.SECONDS).getContent(),
-                    itemsFuture.get(timeout, TimeUnit.SECONDS),
+                    items,
                     shipmentFuture.get(timeout, TimeUnit.SECONDS),
                     Calendar.getInstance().getTime(),
-                    amount);
+                    amount,
+                    orderType);
             LOG.debug("Received data: " + order.toString());
 
             CustomerOrder savedOrder = customerOrderRepository.save(order);
@@ -159,6 +168,36 @@ public class OrdersController {
         return amount;
     }
 
+    private OrderType checkInventoryAndDetermineOrderType(List<Item> items)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        List<InventoryRequest.ItemInventoryRequest> itemRequests = new ArrayList<>();
+        for (Item item : items) {
+            itemRequests.add(new InventoryRequest.ItemInventoryRequest(item.getItemId(), item.getQuantity()));
+        }
+        InventoryRequest inventoryRequest = new InventoryRequest(itemRequests);
+        LOG.info("Sending inventory check request: " + inventoryRequest);
+
+        Future<InventoryResponse> inventoryFuture = asyncGetService.postResource(
+                config.getInventoryUri(),
+                inventoryRequest,
+                new ParameterizedTypeReference<InventoryResponse>() {
+                });
+        InventoryResponse inventoryResponse = inventoryFuture.get(timeout, TimeUnit.SECONDS);
+        LOG.info("Received inventory response: " + inventoryResponse);
+
+        if (inventoryResponse == null) {
+            throw new IllegalStateException("Unable to parse inventory response");
+        }
+
+        if (inventoryResponse.isAllAvailable()) {
+            return OrderType.NORMAL;
+        } else if (inventoryResponse.isAllReservable()) {
+            return OrderType.RESERVATION;
+        } else {
+            throw new InsufficientInventoryException("Insufficient inventory and reservation not available for some items.");
+        }
+    }
+
     @ResponseStatus(value = HttpStatus.NOT_ACCEPTABLE)
     public class PaymentDeclinedException extends IllegalStateException {
         public PaymentDeclinedException(String s) {
@@ -169,6 +208,13 @@ public class OrdersController {
     @ResponseStatus(value = HttpStatus.NOT_ACCEPTABLE)
     public class InvalidOrderException extends IllegalStateException {
         public InvalidOrderException(String s) {
+            super(s);
+        }
+    }
+
+    @ResponseStatus(value = HttpStatus.NOT_ACCEPTABLE)
+    public class InsufficientInventoryException extends IllegalStateException {
+        public InsufficientInventoryException(String s) {
             super(s);
         }
     }
