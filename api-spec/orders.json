@@ -57,6 +57,74 @@
                     }
                 }
             }
+        },
+        "/orders/search/advanced": {
+            "get": {
+                "description": "Advanced search for orders with filtering by date range and amount range",
+                "operationId": "/orders/search/advanced GET",
+                "produces": [
+                    "application/json;charset=UTF-8"
+                ],
+                "parameters": [
+                    {
+                        "name": "custId",
+                        "in": "query",
+                        "description": "Customer ID (required)",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "name": "startDate",
+                        "in": "query",
+                        "description": "Start date for filtering (ISO 8601 format: yyyy-MM-dd'T'HH:mm:ss.SSS'Z')",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "endDate",
+                        "in": "query",
+                        "description": "End date for filtering (ISO 8601 format: yyyy-MM-dd'T'HH:mm:ss.SSS'Z')",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "minAmount",
+                        "in": "query",
+                        "description": "Minimum order total amount",
+                        "required": false,
+                        "type": "number",
+                        "format": "float"
+                    },
+                    {
+                        "name": "maxAmount",
+                        "in": "query",
+                        "description": "Maximum order total amount",
+                        "required": false,
+                        "type": "number",
+                        "format": "float"
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "description": "Sort field and direction (e.g. 'date,desc', 'total,asc'). Default: date ascending",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Returns filtered orders",
+                        "schema": {
+                            "$ref": "#/definitions/AdvancedSearchResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request - invalid parameters (missing custId, invalid date format, or invalid amount range)"
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -266,6 +334,28 @@
                 "shipment",
                 "date",
                 "total"
+            ]
+        },
+        "AdvancedSearchResult": {
+            "type": "object",
+            "properties": {
+                "_embedded": {
+                    "type": "object",
+                    "properties": {
+                        "customerOrders": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/Order"
+                            }
+                        }
+                    },
+                    "required": [
+                        "customerOrders"
+                    ]
+                }
+            },
+            "required": [
+                "_embedded"
             ]
         },
         "OrdersList": {

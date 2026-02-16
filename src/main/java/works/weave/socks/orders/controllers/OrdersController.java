@@ -19,9 +19,16 @@ import works.weave.socks.orders.services.AsyncGetService;
 import works.weave.socks.orders.values.PaymentRequest;
 import works.weave.socks.orders.values.PaymentResponse;
 
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.http.ResponseEntity;
+
 import java.io.IOException;
-import java.util.Calendar;
-import java.util.List;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.util.*;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -42,6 +49,9 @@ public class OrdersController {
 
     @Autowired
     private CustomerOrderRepository customerOrderRepository;
+
+    @Autowired
+    private MongoTemplate mongoTemplate;
 
     @Value(value = "${http.timeout:5}")
     private long timeout;
@@ -150,6 +160,86 @@ public class OrdersController {
 //
 //        return ResponseEntity.ok(resources);
 //    }
+
+    @RequestMapping(path = "/orders/search/advanced", method = RequestMethod.GET)
+    public ResponseEntity<?> advancedSearch(
+            @RequestParam(value = "custId", required = false) String custId,
+            @RequestParam(value = "startDate", required = false) String startDate,
+            @RequestParam(value = "endDate", required = false) String endDate,
+            @RequestParam(value = "minAmount", required = false) Float minAmount,
+            @RequestParam(value = "maxAmount", required = false) Float maxAmount,
+            @RequestParam(value = "sort", required = false) String sort) {
+
+        if (custId == null || custId.trim().isEmpty()) {
+            return ResponseEntity.badRequest().body("custId is required");
+        }
+
+        SimpleDateFormat isoFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'");
+        isoFormat.setTimeZone(TimeZone.getTimeZone("UTC"));
+
+        Date parsedStartDate = null;
+        Date parsedEndDate = null;
+
+        if (startDate != null) {
+            try {
+                parsedStartDate = isoFormat.parse(startDate);
+            } catch (ParseException e) {
+                return ResponseEntity.badRequest().body("Invalid startDate format. Use ISO 8601: yyyy-MM-dd'T'HH:mm:ss.SSS'Z'");
+            }
+        }
+
+        if (endDate != null) {
+            try {
+                parsedEndDate = isoFormat.parse(endDate);
+            } catch (ParseException e) {
+                return ResponseEntity.badRequest().body("Invalid endDate format. Use ISO 8601: yyyy-MM-dd'T'HH:mm:ss.SSS'Z'");
+            }
+        }
+
+        if (minAmount != null && maxAmount != null && minAmount > maxAmount) {
+            return ResponseEntity.badRequest().body("minAmount must be less than or equal to maxAmount");
+        }
+
+        Query query = new Query();
+        query.addCriteria(Criteria.where("customerId").is(custId));
+
+        if (parsedStartDate != null && parsedEndDate != null) {
+            query.addCriteria(Criteria.where("date").gte(parsedStartDate).lte(parsedEndDate));
+        } else if (parsedStartDate != null) {
+            query.addCriteria(Criteria.where("date").gte(parsedStartDate));
+        } else if (parsedEndDate != null) {
+            query.addCriteria(Criteria.where("date").lte(parsedEndDate));
+        }
+
+        if (minAmount != null && maxAmount != null) {
+            query.addCriteria(Criteria.where("total").gte(minAmount).lte(maxAmount));
+        } else if (minAmount != null) {
+            query.addCriteria(Criteria.where("total").gte(minAmount));
+        } else if (maxAmount != null) {
+            query.addCriteria(Criteria.where("total").lte(maxAmount));
+        }
+
+        String sortField = "date";
+        Sort.Direction sortDirection = Sort.Direction.ASC;
+        if (sort != null && !sort.trim().isEmpty()) {
+            String[] sortParts = sort.split(",");
+            sortField = sortParts[0].trim();
+            if (sortParts.length > 1 && "desc".equalsIgnoreCase(sortParts[1].trim())) {
+                sortDirection = Sort.Direction.DESC;
+            }
+        }
+        query.with(new Sort(sortDirection, sortField));
+
+        List<CustomerOrder> results = mongoTemplate.find(query, CustomerOrder.class);
+
+        Map<String, Object> embedded = new LinkedHashMap<>();
+        embedded.put("customerOrders", results);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("_embedded", embedded);
+
+        return ResponseEntity.ok(body);
+    }
 
     private float calculateTotal(List<Item> items) {
         float amount = 0F;
