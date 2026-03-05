@@ -1,0 +1,30 @@
+extraction:
+  date: "2026-03-05"
+  project: "sockshop-orders"
+  source:
+    repository: "https://github.com/ulsystems/sockshop-orders"
+    branch: "master"
+    commit: "546a10c"
+  external_sources:
+    - "https://github.com/ulsystems/sockshop-user"
+    - "https://github.com/ulsystems/sockshop-carts"
+    - "https://github.com/ulsystems/sockshop-payment"
+    - "https://github.com/ulsystems/sockshop-shipping"
+  stats:
+    entities_count: 8
+    glossary_terms_count: 38
+    domains_count: 3
+  files:
+    - path: "index.md"
+      type: "index"
+    - path: "glossary.md"
+      type: "glossary"
+    - path: "domains/ordering.md"
+      type: "domain"
+      domain: "ordering"
+    - path: "domains/customer.md"
+      type: "domain"
+      domain: "customer"
+    - path: "domains/fulfillment.md"
+      type: "domain"
+      domain: "fulfillment"
