@@ -5,9 +5,18 @@ extraction:
     repository: "https://github.com/ulsystems/sockshop-orders"
     branch: "master"
     commit: "546a10c"
+    external_sources:
+      - repository: "https://github.com/ulsystems/sockshop-user"
+        description: "User service (Go/go-kit) - Customer, Address, Card management"
+      - repository: "https://github.com/ulsystems/sockshop-payment"
+        description: "Payment service (Go/go-kit) - Payment authorization"
+      - repository: "https://github.com/ulsystems/sockshop-shipping"
+        description: "Shipping service (Java/Spring Boot) - Shipment via RabbitMQ"
+      - repository: "https://github.com/ulsystems/sockshop-carts"
+        description: "Cart service (Java/Spring Boot) - Shopping cart management"
   stats:
-    entities_count: 8
-    glossary_terms_count: 35
+    entities_count: 9
+    glossary_terms_count: 50
     domains_count: 3
   files:
     - path: "index.md"
